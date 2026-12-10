@@ -1,0 +1,28 @@
+# Render Blueprint — deploys MusicAPI's API (and the whole app) as a Docker web service.
+#
+# New + Blueprint → connect LEOTG70/musicapi → Render reads this file.
+# Then set DATABASE_URL (Neon pooled string) and ALLOWED_ORIGINS in the dashboard.
+services:
+  - type: web
+    name: musicapi-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Pooled Postgres connection string (Neon / Supabase / Render Postgres).
+      - key: DATABASE_URL
+        sync: false
+      # Comma-separated front-end origins allowed to call this API.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Long-lived server, so a slightly larger pool than serverless is fine.
+      - key: PGPOOL_MAX
+        value: "10"
+      - key: JIOSAAVN_API_BASE
+        value: https://jiosaavn-api-privatecvc2.vercel.app

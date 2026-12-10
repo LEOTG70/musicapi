@@ -16,7 +16,7 @@ import {
   SectionHeading,
   TrackList,
 } from "@/components/ui";
-import { cn } from "@/lib/client";
+import { apiUrl, cn } from "@/lib/client";
 import type { SearchBundle } from "@/lib/types";
 
 type Scope = "all" | "songs" | "albums" | "artists" | "playlists";
@@ -75,7 +75,7 @@ export function SearchView({ initialQuery }: { initialQuery: string }) {
     setLoading(true);
     setError(null);
     const controller = new AbortController();
-    fetch(`/api/catalog/search?q=${encodeURIComponent(query)}`, { signal: controller.signal })
+    fetch(apiUrl(`/api/catalog/search?q=${encodeURIComponent(query)}`), { signal: controller.signal })
       .then(async (res) => {
         const text = await res.text();
         const payload = text ? (JSON.parse(text) as unknown) : null;

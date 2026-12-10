@@ -1,5 +1,17 @@
+/**
+ * Base URL of the MusicAPI backend. Empty means "same origin" (single deploy).
+ * Set NEXT_PUBLIC_API_BASE_URL when the API runs on a different host, e.g. a
+ * Render web service while the UI is served by Vercel.
+ */
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_BASE_URL ?? "").replace(/\/+$/, "");
+
+export function apiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
-  const res = await fetch(path, { headers: { Accept: "application/json" } });
+  const res = await fetch(apiUrl(path), { headers: { Accept: "application/json" } });
   return handle<T>(res);
 }
 
@@ -8,7 +20,7 @@ export async function apiSend<T>(
   method: "POST" | "PUT" | "PATCH" | "DELETE",
   body?: unknown,
 ): Promise<T> {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers: body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { apiUrl } from "@/lib/client";
 
 export function useApi<T>(url: string | null) {
   const [data, setData] = useState<T | null>(null);
@@ -17,7 +18,7 @@ export function useApi<T>(url: string | null) {
     let active = true;
     setLoading(true);
     setError(null);
-    fetch(url, { headers: { Accept: "application/json" } })
+    fetch(apiUrl(url), { headers: { Accept: "application/json" } })
       .then(async (res) => {
         const text = await res.text();
         const payload = text ? (JSON.parse(text) as unknown) : null;

@@ -54,6 +54,9 @@ Copy `.env.example` to `.env` (already present in the sandbox).
 | Variable | Required | Default | Purpose |
 | -------- | -------- | ------- | ------- |
 | `DATABASE_URL` | **yes** | — | PostgreSQL connection string used by both the app (`src/db/index.ts`) and `drizzle-kit push`. |
+| `NEXT_PUBLIC_API_BASE_URL` | split deploy only | empty (same origin) | Public base URL of the API when it is hosted separately (e.g. Render). Compiled into the browser bundle. |
+| `ALLOWED_ORIGINS` | split deploy only | `*` | Comma-separated UI origins permitted to call `/api/*` (CORS in `src/middleware.ts`). |
+| `PGPOOL_MAX` | no | `5` | Postgres pool size per instance (max 20). |
 | `JIOSAAVN_API_BASE` | no | `https://jiosaavn-api-privatecvc2.vercel.app` | Public JioSaavn catalog API instance. |
 | `NODE_ENV` | no | set by Next.js | Standard runtime flag. |
 
@@ -79,18 +82,23 @@ Other useful commands: `npm run build`, `npm start`, `npm run lint`, `npm run ty
 
 ## Deployment
 
-**Recommended (Option A): Vercel + Neon Postgres — free tier, ~10 minutes.** A copy-paste playbook with the exact
-commands, env vars, region choice and verification steps lives in [DEPLOY.md](./DEPLOY.md). In short:
+Full playbook with commands, variables, pitfalls and verification: **[DEPLOY.md](./DEPLOY.md)**.
+
+Two supported topologies, both on Neon Postgres:
+
+1. **Single project on Vercel** (simplest). Set `DATABASE_URL`, deploy, check `/api/health`.
+2. **Split: API on Render + UI on Vercel.** Deploy the Docker service from `render.yaml` (healthcheck
+   `/api/health`, `ALLOWED_ORIGINS` set to your Vercel domain), then import the same repo on Vercel with
+   `NEXT_PUBLIC_API_BASE_URL=https://<render-service>.onrender.com`. CORS/preflight for `/api/*` is handled by
+   `src/middleware.ts`; the Docker build lives in `Dockerfile`.
 
 ```bash
-# 1. create a Neon project (Singapore) and copy the pooled connection string
-# 2. apply the schema
+# database, one time
 DATABASE_URL="postgresql://…-pooler…?sslmode=require" npx drizzle-kit push
-# 3. import the repo on Vercel, set DATABASE_URL, deploy, then check /api/health
 ```
 
-`vercel.json` pins the framework, the `bom1` region, security headers and a 30s API timeout. CI runs on every push
-(`.github/workflows/ci.yml`), and `.github/workflows/db-schema.yml` can push the schema from the Actions tab.
+CI runs typegen, TypeScript, lint and the production build on every push (`.github/workflows/ci.yml`);
+`.github/workflows/db-schema.yml` can push the schema from the Actions tab.
 
 ### This platform (managed preview)
 
