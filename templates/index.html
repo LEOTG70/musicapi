@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MusicAPI — Music</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/styles.css">
+<link rel="stylesheet" href="/static/css/fidelity.css">
+<link rel="stylesheet" href="/static/css/search.css">
+<link rel="stylesheet" href="/static/css/now-playing.css">
+<link rel="stylesheet" href="/static/css/settings.css">
+<link rel="stylesheet" href="/static/css/spacing.css">
+<link rel="stylesheet" href="/static/css/mobile.css">
+<link rel="stylesheet" href="/static/css/comments.css">
+<link rel="stylesheet" href="/static/css/artist.css">
+<link rel="stylesheet" href="/static/css/coverflow.css">
+<link rel="stylesheet" href="/static/css/details.css">
+<link rel="stylesheet" href="/static/css/toast.css">
+<link rel="stylesheet" href="/static/css/gooey-search-tabs.css">
+<link rel="stylesheet" href="/static/css/mobile-player.css">
+<link rel="stylesheet" href="/static/css/mobile-lyrics.css">
+<link rel="stylesheet" href="/static/css/mobile-audio.css">
+<link rel="stylesheet" href="/static/css/mobile-offline.css">
+<link rel="stylesheet" href="/static/css/mobile-lastwave.css">
+<style>
+  /* Mobile header settings button (v3.2.2): same pill-button look as #mThemeBtn, 40px */
+  #mSettingsBtn {
+    width: 40px; height: 40px; flex: none; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; color: var(--muted);
+  }
+  #mSettingsBtn:hover { background: var(--surface); color: var(--ink); }
+  #mSettingsBtn svg { width: 20px; height: 20px; display: block; }
+</style>
+</head>
+<body>
+<div id="app">
+  <nav class="rail" id="rail" aria-label="Main navigation">
+    <button class="rail-logo" id="railLogo" title="MusicAPI — Home" aria-label="MusicAPI home">
+      <svg width="22" height="22" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M13.5 23.5V9.8l9-1.9v13.6" stroke="#0B0B0D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="10.8" cy="23.5" r="3" fill="#0B0B0D"/>
+        <circle cx="19.8" cy="20.4" r="3" fill="#0B0B0D"/>
+      </svg>
+    </button>
+    <div class="rail-nav" id="railNav">
+      <button class="rail-btn" data-nav="home" title="Home" aria-label="Home"></button>
+      <button class="rail-btn" data-nav="explore" title="Explore" aria-label="Explore"></button>
+      <button class="rail-btn" data-nav="library" title="Library" aria-label="Library"></button>
+      <button class="rail-btn" data-nav="search" title="Search" aria-label="Search"></button>
+    </div>
+    <div class="rail-bottom">
+      <button class="rail-btn" id="railEq" title="Equalizer" aria-label="Equalizer"></button>
+      <button class="rail-btn" id="railTheme" title="Switch theme" aria-label="Switch theme"></button>
+      <button class="rail-btn" id="railSettings" title="Settings" aria-label="Settings"></button>
+      <button class="rail-avatar" id="railAvatar" title="Your library" aria-label="Your library"></button>
+    </div>
+  </nav>
+
+  <!-- iOS-style floating header (mobile only, <=900px) -->
+  <header class="ios-header" id="mobileHeader">
+    <span class="ios-logo" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 32 32" fill="none">
+        <path d="M13.5 23.5V9.8l9-1.9v13.6" stroke="#0B0B0D" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="10.8" cy="23.5" r="3" fill="#0B0B0D"/>
+        <circle cx="19.8" cy="20.4" r="3" fill="#0B0B0D"/>
+      </svg>
+    </span>
+    <span class="ios-title">MusicAPI</span>
+    <button id="mThemeBtn" title="Switch theme" aria-label="Switch theme"></button>
+    <button id="mSettingsBtn" title="Settings" aria-label="Settings"></button>
+  </header>
+
+  <!-- AnimatedBottomBar mobile nav (mobile only, <=900px) -->
+  <nav class="abb-bar" id="mobileNav" aria-label="Mobile navigation">
+    <span class="abb-hill" id="abbHill" aria-hidden="true"></span>
+    <span class="abb-droplet" id="abbDroplet" aria-hidden="true"></span>
+    <button class="abb-btn" data-nav="home" title="Home" aria-label="Home"></button>
+    <button class="abb-btn" data-nav="explore" title="Explore" aria-label="Explore"></button>
+    <button class="abb-btn" data-nav="library" title="Library" aria-label="Library"></button>
+    <button class="abb-btn" data-nav="search" title="Search" aria-label="Search"></button>
+  </nav>
+
+  <!-- Page area -->
+  <main class="page" id="main">
+    <div class="view" id="view"></div>
+    <div class="page-fade" aria-hidden="true"></div>
+  </main>
+
+  <!-- Right sidecar (lyrics / queue) -->
+  <aside class="sidecar" id="sidecar" aria-label="Lyrics and queue">
+    <div class="sc-head">
+      <div class="seg-tabs">
+        <button id="scTabLyrics" class="active">Lyrics</button>
+        <button id="scTabQueue">Up Next</button>
+      </div>
+      <button class="sc-close" id="scClose" aria-label="Close panel"></button>
+    </div>
+    <div class="sc-body" id="scBody"></div>
+  </aside>
+
+  <!-- Floating segmented mini player -->
+  <div class="miniplayer" id="miniPlayer" aria-label="Player">
+    <div class="mp-seg mp-now" id="mpNow">
+      <div class="mp-art" id="mpArt"><div class="ph" id="mpArtPh"></div></div>
+      <div class="mp-meta" id="mpMeta">
+        <div class="mp-title" id="mpTitle">Nothing playing</div>
+        <div class="mp-sub" id="mpSub">Pick a song to start listening</div>
+      </div>
+      <button class="mp-heart" id="mpHeart" aria-label="Favorite"></button>
+      <button class="mp-dl" id="mpDownload" title="Download" aria-label="Download"></button>
+    </div>
+    <div class="mp-seg mp-progress" id="mpProgress">
+      <div class="mp-lyric" id="mpLyric"></div>
+      <div class="mp-track" id="mpTrack">
+        <div class="mp-fill" id="mpFill"></div>
+        <div class="mp-edge" id="mpEdge"></div>
+      </div>
+      <div class="mp-times"><span id="mpCur">0:00</span><span id="mpDur">0:00</span></div>
+    </div>
+    <button class="mp-seg mp-shuffle" id="mpShuffle" title="Shuffle" aria-label="Shuffle"></button>
+    <div class="mp-seg mp-controls">
+      <button class="mp-ctrl" id="mpPrev" title="Previous" aria-label="Previous"></button>
+      <button class="mp-play" id="mpPlay" title="Play" aria-label="Play"></button>
+      <button class="mp-ctrl" id="mpNext" title="Next" aria-label="Next"></button>
+    </div>
+    <button class="mp-seg mp-repeat" id="mpRepeat" title="Repeat" aria-label="Repeat"></button>
+    <div class="mp-seg mp-volume" id="mpVolume">
+      <button class="mp-vol-btn" id="mpMute" title="Volume" aria-label="Volume"></button>
+      <div class="mp-vol-pop" id="mpVolPop">
+        <div class="mp-vol-track" id="mpVolTrack"><div class="mp-vol-fill" id="mpVolFill"></div></div>
+      </div>
+    </div>
+    <button class="mp-seg mp-queue" id="mpQueue" title="Up Next" aria-label="Up Next"></button>
+  </div>
+</div>
+
+<!-- Now Playing full-screen -->
+<div class="now-playing" id="nowPlaying" aria-label="Now Playing">
+  <div class="np-bg" id="npBg"></div>
+  <canvas id="npBgCanvas" aria-hidden="true"></canvas>
+  <canvas id="npDither" aria-hidden="true"></canvas>
+  <canvas class="np-viz" id="npViz" style="display:none"></canvas>
+  <div class="np-chrome" id="npChrome">
+    <div class="np-viz-picker" id="vizPicker"></div>
+    <div class="np-right">
+      <button class="np-icon-btn" id="npQueueTop" title="Up Next" aria-label="Up Next"></button>
+      <button class="np-icon-btn" id="npExpand" title="Fullscreen" aria-label="Fullscreen"></button>
+    </div>
+  </div>
+  <div class="np-top-tabs" id="npTopTabs">
+    <button class="np-tab active" data-nptab="lyrics">Now Playing</button>
+    <button class="np-tab" data-nptab="comments">Comments</button>
+    <button class="np-tab" data-nptab="queue">Queue</button>
+    <button class="np-tab" data-nptab="similar">Similar</button>
+    <!-- Audio / Video toggle lives here (not in .np-chrome) so it stays
+         reachable on mobile, where the chrome is hidden when NP is open. -->
+    <div class="av-toggle" id="avToggle" role="tablist" aria-label="Audio or video">
+      <button class="av-btn active" data-av="audio" type="button">Audio</button>
+      <button class="av-btn" data-av="video" type="button">Video</button>
+    </div>
+  </div>
+  <div class="np-body">
+    <div class="np-left-col">
+      <div class="np-lyrics-head" id="npLyricsHead">
+        <div class="np-from" id="npFrom"></div>
+        <div class="np-lt" id="npLyricsTitle">—</div>
+        <div class="np-la" id="npLyricsArtist">—</div>
+        <div class="np-div"></div>
+      </div>
+      <div class="np-panel" id="npPanel"></div>
+    </div>
+    <div class="np-right-col">
+      <!-- Custom video player (BeegAPI-style controls, own <video> — no
+           YouTube embed). Shown in Video mode; Audio mode shows #npArt. -->
+      <div class="mv-wrap" id="mvWrap" hidden>
+        <video id="mvVideo" playsinline preload="auto" referrerpolicy="no-referrer"></video>
+        <audio id="mvAudio" preload="auto"></audio>
+        <div class="mv-spinner" id="mvSpinner"><div class="spinner"></div></div>
+        <div class="mv-centre" id="mvCentre"></div>
+        <div class="mv-error" id="mvError" hidden>
+          <div class="mv-err-title">Video unavailable</div>
+          <div class="mv-err-sub" id="mvErrSub">This video could not be played.</div>
+          <div class="mv-err-actions">
+            <button class="mv-err-btn" type="button" id="mvRetry">Retry</button>
+            <button class="mv-err-btn ghost" type="button" id="mvToAudio">Switch to audio</button>
+          </div>
+        </div>
+        <div class="mv-title" id="mvTitle"></div>
+        <div class="mv-time" id="mvTime">0:00 / 0:00</div>
+        <div class="mv-progress" id="mvProgress"><div class="mv-progress-fill" id="mvProgressFill"></div><div class="mv-progress-knob" id="mvProgressKnob"></div></div>
+        <div class="mv-ctrl tl">
+          <button class="mv-pctrl" type="button" id="mvPlayPause" aria-label="Pause"></button>
+          <span class="mv-vol-wrap"><button class="mv-pctrl" type="button" id="mvMute" aria-label="Volume"></button><input class="mv-vol-slider" id="mvVol" type="range" min="0" max="1" step="0.05" value="0.8" aria-label="Volume level"></span>
+          <select class="mv-quality" id="mvQuality" aria-label="Video quality"></select>
+        </div>
+        <div class="mv-ctrl tr">
+          <button class="mv-pctrl" type="button" id="mvBack10" aria-label="Back 10 seconds"></button>
+          <button class="mv-pctrl" type="button" id="mvFwd10" aria-label="Forward 10 seconds"></button>
+          <button class="mv-pctrl" type="button" id="mvFs" aria-label="Fullscreen"></button>
+        </div>
+      </div>
+      <div class="np-art np-cover" id="npArt" data-bg-lens><div class="sheen" id="npSheen"></div></div>
+      <div class="np-meta">
+        <div style="min-width:0">
+          <div class="t" id="npTitle">—</div>
+          <div class="s" id="npSub">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="np-bottom-bar" id="npBottomBar">
+    <button class="np-icon-btn np-collapse" id="npClose" title="Close" aria-label="Close"></button>
+    <div class="np-seek">
+      <div class="np-track" id="npTrack"><div class="np-fill" id="npFill"></div><div class="np-edge" id="npEdge"></div></div>
+      <div class="np-times"><span id="npCur">0:00</span><span class="np-quality" id="npQuality" style="display:none"></span><span id="npDur">0:00</span></div>
+    </div>
+    <button id="npShuffle" title="Shuffle" aria-label="Shuffle"></button>
+    <div class="np-transport">
+      <button id="npPrev" title="Previous" aria-label="Previous"></button>
+      <button class="np-play" id="npPlay" title="Play" aria-label="Play"></button>
+      <button id="npNext" title="Next" aria-label="Next"></button>
+    </div>
+    <button id="npRepeat" title="Repeat" aria-label="Repeat"></button>
+    <button class="np-heart" id="npHeart" aria-label="Favorite"></button>
+    <button id="npMute" title="Mute" aria-label="Mute"></button>
+    <input type="range" id="npVol" min="0" max="100" value="80" aria-label="Volume">
+    <button id="npEqBtn" title="Equalizer" aria-label="Equalizer"></button>
+    <button id="npDownload" title="Download" aria-label="Download"></button>
+  </div>
+</div>
+
+<!-- MSM search splash -->
+<div class="msm-splash" id="msmSplash" hidden>
+  <div class="msm-querychip">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--muted);flex:none"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+    <span class="qc-label">Searching for:</span>
+    <span class="qc-q" id="msmQuery"></span>
+    <button class="qc-cancel" id="msmCancel">Cancel</button>
+  </div>
+  <div class="msm-splash__deck" id="msmDeck"></div>
+  <div class="msm-splash__cap" id="msmCap"></div>
+  <div class="msm-status" id="msmStatus"></div>
+  <div class="msm-splash__bar"></div>
+  <div class="msm-fact" id="msmFact"></div>
+</div>
+<button class="msm-searchchip" id="msmChip" type="button" aria-label="Search in progress, back to search">
+  <span class="msm-searchchip__ring" aria-hidden="true"></span>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+</button>
+
+<div id="modalRoot"></div>
+<div id="ctxRoot"></div>
+<div class="toast-wrap" id="toasts"></div>
+<input type="file" id="localFileInput" accept="audio/*,.mp3,.m4a,.flac,.ogg,.wav,.aac" multiple hidden>
+<audio id="audio" preload="metadata" crossorigin="anonymous"></audio>
+<script src="/static/js/toast.js"></script>
+<script src="/static/js/vendor/hls.min.js"></script>
+<script src="/static/js/gooey-search-tabs.js"></script>
+<script src="/static/js/now-playing-bg.js"></script>
+<script src="/static/js/np-dither.js"></script>
+<script src="/static/js/app.js"></script>
+<script src="/static/js/comments.js"></script>
+<script src="/static/js/mobile-theme.js"></script>
+<script src="/static/js/mobile-offline.js"></script>
+<script src="/static/js/mobile-audio.js"></script>
+<script src="/static/js/mobile-lyrics.js"></script>
+<script src="/static/js/mobile-library.js"></script>
+<script src="/static/js/mobile-player.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# Option A — MusicAPI (Next.js + PostgreSQL) Render Blueprint
+# Recommended free database: Neon Postgres (https://neon.tech) — paste the URL into DATABASE_URL.
+services:
+  - type: web
+    name: musicapi
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false

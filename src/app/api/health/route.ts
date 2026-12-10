@@ -1,22 +1,33 @@
-import { NextResponse } from "next/server";
-import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { sql } from "drizzle-orm";
+import { gaanaAvailable } from "@/lib/musicapi/gaana";
+import { resolverAvailable } from "@/lib/musicapi/resolver";
+import { spotifyAvailable } from "@/lib/musicapi/spotify";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  let database = "unknown";
+  let dbOk = false;
   try {
     await db.execute(sql`select 1`);
-    database = "up";
+    dbOk = true;
   } catch {
-    database = "down";
+    dbOk = false;
   }
-  return NextResponse.json({
+  if (!dbOk) {
+    return Response.json(
+      { ok: false, app: "MusicAPI", version: "3.6.0", db: false },
+      { status: 500 }
+    );
+  }
+  return Response.json({
     ok: true,
     app: "MusicAPI",
-    version: "3.6.0-next",
-    database,
-    timestamp: new Date().toISOString(),
+    version: "3.6.0",
+    db: true,
+    spotify: spotifyAvailable(),
+    gaana: gaanaAvailable(),
+    apple: resolverAvailable(),
+    soundcloud: resolverAvailable(),
   });
 }

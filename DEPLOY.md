@@ -1,88 +1,60 @@
-# Deployment — Option A: Vercel + Neon Postgres
+# Deploying MusicAPI (Next.js + PostgreSQL — Option A)
 
-The recommended production setup for MusicAPI. Total cost on free tiers: **$0**. Expected setup time: ~10 minutes.
+This repository runs **MusicAPI v3.6.0** on **Next.js App Router + TypeScript + PostgreSQL (Drizzle ORM)** while keeping all original Python/Flask source files from [`raihan-rifat07/MusicAPI`](https://github.com/raihan-rifat07/MusicAPI) preserved at the root.
 
-```
-Browser ──► Vercel (Next.js, region bom1) ──► Neon Postgres (ap-southeast-1)
-                    │
-                    ├─► JioSaavn catalog API   (metadata + 320kbps AAC URLs)
-                    └─► lrclib.net             (synced lyrics)
-Browser ──► *.saavncdn.com (audio streams directly, no server bandwidth)
-```
+## Environment Variables
 
----
+Copy `.env.example` to `.env` for local runs.
 
-## 1. Create the database (Neon)
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | **Yes** | — | PostgreSQL connection URL (Neon, Railway, Supabase, or local Postgres) |
+| `SPOTIFY_CLIENT_ID` | No | — | Enables full Spotify catalog search via Spotify Web API |
+| `SPOTIFY_CLIENT_SECRET` | No | — | Paired with `SPOTIFY_CLIENT_ID` |
+| `SPOTIFY_FULL_AUDIO` | No | `1` | Set to `0` to disable `/api/spotify/full-audio/<id>` |
+| `LIRIQO_CLIENT_ID` | No | `musicapi-render-1` | Client ID sent to LiriQo synced lyrics API |
+| `SOUNDCLOUD_CLIENT_ID` | No | *(auto-scraped)* | Override SoundCloud `client_id` if host IP is rate-limited |
+| `YTDLP_BIN` | No | `yt-dlp` | Binary path for custom Video player (`/api/video/*`) |
+| `SPOTDL_BIN` | No | `spotdl` | Optional binary path for Spotify full-audio matching |
+| `YTDLP_NO_CHECK_CERT` | No | — | Set to `1` to bypass TLS checks in `yt-dlp` |
+| `CF_CLEARANCE_URL` | No | — | Optional self-hosted Cloudflare clearance scraper base URL |
+| `CF_CLEARANCE_AUTH_TOKEN` | No | — | Auth token for `CF_CLEARANCE_URL` |
+| `COLLECTOR_URL` / `STATS_KEY` | No | — | Optional webhook forwarding for request telemetry |
 
-1. Sign up at <https://neon.tech> and create a project.
-2. Pick region **AWS ap-southeast-1 (Singapore)** — closest to the catalog and to most listeners.
-3. Copy the **pooled** connection string (the one containing `-pooler`):
+## Option 1: Render + Neon (Free Tier)
 
-   ```
-   postgresql://USER:PASSWORD@ep-xxxx-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
-   ```
+1. Create a free PostgreSQL database at [Neon](https://neon.tech) (Singapore region recommended) and copy the connection string (`DATABASE_URL`).
+2. In [Render](https://render.com), click **New → Blueprint** (or **New → Web Service**) and select this repository.
+3. Render detects `render.yaml` + `Dockerfile` automatically (includes `yt-dlp` for the Video tab and auto-runs `npx drizzle-kit push --force` on boot).
+4. Paste your Neon connection string into `DATABASE_URL` and deploy.
+5. Verify `/api/health` returns `{"ok":true,"app":"MusicAPI","version":"3.6.0","db":true,...}`.
 
-> Supabase works identically: use the **Connection Pooling** string (port 6543) with
-> `?pgbouncer=true&sslmode=require`. Supabase's Mumbai region (`ap-south-1`) is a good alternative.
+## Option 2: Railway (All-in-One)
 
-## 2. Apply the schema
+1. Create a new Railway project from this GitHub repository (uses `Dockerfile` automatically).
+2. Click **+ New → Database → Add PostgreSQL**.
+3. Set `DATABASE_URL=${{Postgres.DATABASE_URL}}` on the web service.
+4. Set health check path to `/api/health` and generate a public domain.
 
-Run once from your machine (creates `playlists`, `playlist_tracks`, `favorites`, `history`, `comments`):
-
-```bash
-DATABASE_URL="postgresql://…-pooler…?sslmode=require" npx drizzle-kit push
-```
-
-Or use the **Push database schema** GitHub Action (`.github/workflows/db-schema.yml`): add a repository secret
-`DATABASE_URL`, then run the workflow from the Actions tab and type `push`.
-
-## 3. Deploy the app (Vercel)
-
-1. Push this repository to GitHub.
-2. On <https://vercel.com/new>, import the repo. `vercel.json` already sets the framework, region (`bom1`),
-   security headers and a 30s max duration for API routes — accept the detected settings.
-3. Add environment variables for **Production, Preview and Development**:
-
-   | Key | Value | Required |
-   | --- | --- | --- |
-   | `DATABASE_URL` | Neon **pooled** connection string (`?sslmode=require`) | yes |
-   | `JIOSAAVN_API_BASE` | `https://jiosaavn-api-privatecvc2.vercel.app` | no |
-   | `PGPOOL_MAX` | `5` (raise to 10–20 only on a long-lived server) | no |
-
-4. Deploy.
-
-## 4. Verify
+## Option 3: Docker / VPS
 
 ```bash
-curl https://YOUR-DOMAIN/api/health
-# {"ok":true,"app":"MusicAPI","version":"3.6.0-next","database":"up", …}
+docker build -t musicapi .
+docker run -d --name musicapi -p 3000:3000 \
+  -e DATABASE_URL="postgresql://user:pass@host:5432/dbname?sslmode=require" \
+  musicapi
 ```
 
-Then open `/library` — on an empty database it seeds three starter playlists from the live catalog.
+## Option 4: Vercel + Neon (Audio Only)
 
----
+1. Import this repo in Vercel (`vercel.json` is configured for Next.js).
+2. Add `DATABASE_URL` pointing to Neon Postgres.
+3. Push the schema once from your machine:
+   ```bash
+   DATABASE_URL="your_neon_url" npx drizzle-kit push
+   ```
+4. Note: Serverless deployments do not include `yt-dlp` (so the Video toggle won't play), and long MP3 downloads may hit Hobby timeout limits.
 
-## Why this option
+## Legacy Python / Flask Files
 
-| Requirement | How it is met |
-| --- | --- |
-| Next.js App Router + API routes | Vercel runs the Node runtime used by every `route.ts` (`force-dynamic` everywhere). |
-| Postgres for playlists, likes, history, comments | Neon pooled Postgres; `pg` pool capped at `PGPOOL_MAX` so serverless instances stay under the connection limit. |
-| Audio streaming | Browser plays `aac.saavncdn.com` directly — no egress cost on Vercel and no upload limits. |
-| Cold-start tolerance | Discover responses are cached for 15 min server-side; the client renders skeletons, so a cold function is invisible. |
-| Regional latency | Vercel `bom1` (Mumbai) keeps catalog/lyrics round-trips short. |
-
-## Alternatives
-
-- **Railway or Render (single project)** — app + Postgres in one dashboard, no cold starts. Set `PGPOOL_MAX=10`.
-  Use the included `vercel.json` only on Vercel; elsewhere run `npm run build` then `npm run start -p 3000`.
-- **Docker / VPS** — `node:22-alpine`, `npm ci && npm run build`, run `npx drizzle-kit push` as an init job, expose
-  port 3000 behind a TLS proxy, healthcheck `/api/health`.
-
-## Operational notes
-
-- **No cron or worker required.** Schema changes only happen when you run `drizzle-kit push`.
-- **No API keys.** The catalog and lyric endpoints are public and read-only.
-- **Backups** — Neon keeps 24h point-in-time history on the free tier; upgrade for longer retention.
-- **Scaling** — all queries are single-row or grouped counts over small tables; the free tier is far beyond enough.
-- **Rotating secrets** — never commit `.env`; it is gitignored. Use `.env.example` as the template.
+The original Flask manifests are preserved as `Dockerfile.python`, `render.python.yaml`, and `vercel.python.json`, with the original static asset minifier manifests at `scripts/musicapi-assets.package.json` and `scripts/musicapi-assets.package-lock.json`.

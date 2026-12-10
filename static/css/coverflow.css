@@ -1,0 +1,41 @@
+
+
+
+#view .cf-tabs {
+  position: static;
+  top: auto; left: auto; transform: none;
+  justify-content: center;
+  margin: 4px 0 20px;
+}
+
+
+#cfStage { position: relative; overflow: hidden; }
+
+
+#cfStage .cf-track { position: relative; transform-style: preserve-3d; }
+
+
+#view .cf-floor { height: 32px; }
+
+@media (min-width: 901px) {
+  
+  #cfStage .cf-track { height: 380px; }
+
+  
+  #cfStage .cf-card {
+    position: absolute; left: 50%; top: 0;
+    width: 320px; height: 320px; margin-left: -160px;
+  }
+
+  
+  #cfStage .cf-nav {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 10;
+    width: 40px; height: 40px; border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #fff; display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  #cfStage .cf-nav.cf-prev { left: 16px; }
+  #cfStage .cf-nav.cf-next { right: 16px; }
+  #cfStage .cf-nav svg { width: 20px; height: 20px; display: block; }
+}

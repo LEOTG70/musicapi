@@ -1,87 +1,39 @@
-import {
-  index,
-  integer,
-  pgTable,
-  serial,
-  text,
-  timestamp,
-  uniqueIndex,
-} from "drizzle-orm/pg-core";
+import { pgTable, serial, text, integer, timestamp, boolean, jsonb, index } from "drizzle-orm/pg-core";
 
-export const playlists = pgTable("playlists", {
-  id: serial("id").primaryKey(),
-  name: text("name").notNull(),
-  description: text("description").notNull().default(""),
-  cover: text("cover").notNull().default(""),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const playlistTracks = pgTable(
-  "playlist_tracks",
+export const apiRequestLogs = pgTable(
+  "api_request_logs",
   {
     id: serial("id").primaryKey(),
-    playlistId: integer("playlist_id")
-      .notNull()
-      .references(() => playlists.id, { onDelete: "cascade" }),
-    trackId: text("track_id").notNull(),
-    title: text("title").notNull(),
-    artist: text("artist").notNull().default(""),
-    album: text("album").notNull().default(""),
-    albumId: text("album_id").notNull().default(""),
-    cover: text("cover").notNull().default(""),
-    duration: integer("duration").notNull().default(0),
-    audioUrl: text("audio_url").notNull().default(""),
-    language: text("language").notNull().default(""),
-    position: integer("position").notNull().default(0),
-    addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+    api: text("api").notNull().default("music"),
+    endpoint: text("endpoint").notNull(),
+    method: text("method").notNull().default("GET"),
+    path: text("path").notNull(),
+    query: jsonb("query").$type<Record<string, string>>(),
+    status: integer("status").notNull(),
+    durationMs: integer("duration_ms").notNull().default(0),
+    rateLimited: boolean("rate_limited").notNull().default(false),
+    error: text("error").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
-    index("playlist_tracks_playlist_idx").on(table.playlistId),
-    uniqueIndex("playlist_tracks_unique").on(table.playlistId, table.trackId),
-  ],
+    index("api_request_logs_created_idx").on(table.createdAt),
+    index("api_request_logs_endpoint_idx").on(table.endpoint),
+  ]
 );
 
-export const favorites = pgTable("favorites", {
-  trackId: text("track_id").primaryKey(),
-  title: text("title").notNull(),
-  artist: text("artist").notNull().default(""),
-  album: text("album").notNull().default(""),
-  albumId: text("album_id").notNull().default(""),
-  cover: text("cover").notNull().default(""),
-  duration: integer("duration").notNull().default(0),
-  audioUrl: text("audio_url").notNull().default(""),
-  language: text("language").notNull().default(""),
-  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const history = pgTable(
-  "history",
+export const trackComments = pgTable(
+  "track_comments",
   {
-    id: serial("id").primaryKey(),
+    id: text("id").primaryKey(),
     trackId: text("track_id").notNull(),
-    title: text("title").notNull(),
-    artist: text("artist").notNull().default(""),
-    album: text("album").notNull().default(""),
-    albumId: text("album_id").notNull().default(""),
-    cover: text("cover").notNull().default(""),
-    duration: integer("duration").notNull().default(0),
-    audioUrl: text("audio_url").notNull().default(""),
-    language: text("language").notNull().default(""),
-    playedAt: timestamp("played_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [index("history_played_at_idx").on(table.playedAt)],
-);
-
-export const comments = pgTable(
-  "comments",
-  {
-    id: serial("id").primaryKey(),
-    trackId: text("track_id").notNull(),
-    author: text("author").notNull().default("Listener"),
-    body: text("body").notNull(),
+    author: text("author").notNull().default("You"),
+    text: text("text").notNull(),
     likes: integer("likes").notNull().default(0),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    parentId: text("parent_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("comments_track_idx").on(table.trackId)],
+  (table) => [index("track_comments_track_idx").on(table.trackId)]
 );
+
+export type ApiRequestLog = typeof apiRequestLogs.$inferSelect;
+export type TrackComment = typeof trackComments.$inferSelect;
