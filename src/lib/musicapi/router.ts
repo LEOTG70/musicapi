@@ -62,6 +62,7 @@ import {
   spotifySearchTracks,
   spotifySuggestItems,
 } from "@/lib/musicapi/spotify";
+import { withCors } from "@/lib/musicapi/cors";
 import { logApiRequest } from "@/lib/musicapi/stats";
 import { resolveVideo, resolveVideoById } from "@/lib/musicapi/video";
 
@@ -843,5 +844,5 @@ export async function handleMusicApiGet(
     headers: req.headers,
   });
 
-  return response;
+  return withCors(response, req.headers.get("origin"));
 }
