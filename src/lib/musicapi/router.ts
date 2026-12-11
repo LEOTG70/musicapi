@@ -25,7 +25,10 @@ import {
   suggestItems,
   type SearchAllResult,
 } from "@/lib/musicapi/music-api";
-import { matchSoundCloudFull } from "@/lib/musicapi/full-audio";
+import {
+  getYoutubeAudioStreamById,
+  matchSoundCloudFull,
+} from "@/lib/musicapi/full-audio";
 import {
   appleBrowse,
   appleCharts,
@@ -426,6 +429,57 @@ async function dispatch(
         response: data ? json(data) : json({ error: "Track not found" }, 404),
       };
     }
+  }
+
+  // AUDIO PROXY (streams IP-locked YouTube audio URLs with Range support): /api/audio/proxy?id=
+  if (slug.length === 2 && s0 === "audio" && s1 === "proxy") {
+    const vid = (sp.get("id") || "").trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) {
+      return {
+        endpoint: "/api/audio/proxy",
+        response: json({ error: "Valid 11-character video id is required" }, 400),
+      };
+    }
+    const audio = await getYoutubeAudioStreamById(vid);
+    if (!audio?.url) {
+      return {
+        endpoint: "/api/audio/proxy",
+        response: json({ error: "Audio stream unavailable" }, 404),
+      };
+    }
+    const fwdHeaders: Record<string, string> = {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+    };
+    const range = req.headers.get("range");
+    if (range) fwdHeaders.Range = range;
+
+    const upstream = await fetchWithTimeout(audio.url, {
+      headers: fwdHeaders,
+      timeoutMs: 30000,
+    });
+    if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
+      return {
+        endpoint: "/api/audio/proxy",
+        response: json({ error: "Upstream audio fetch failed" }, 502),
+      };
+    }
+    const respHeaders = new Headers();
+    respHeaders.set("Content-Type", upstream.headers.get("content-type") || audio.mimeType);
+    const len = upstream.headers.get("content-length");
+    if (len) respHeaders.set("Content-Length", len);
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) respHeaders.set("Content-Range", contentRange);
+    respHeaders.set("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
+    respHeaders.set("Cache-Control", "private, max-age=300");
+
+    return {
+      endpoint: "/api/audio/proxy",
+      response: new Response(upstream.body, {
+        status: upstream.status,
+        headers: respHeaders,
+      }),
+    };
   }
 
   // VIDEO routes: /api/video/*

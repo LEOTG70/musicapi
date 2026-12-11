@@ -1,6 +1,8 @@
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
+import { cfEnabled } from "@/lib/musicapi/cf-clearance";
 import { handleCorsPreflight, withCors } from "@/lib/musicapi/cors";
+import { hasYtdlpCookies } from "@/lib/musicapi/full-audio";
 import { gaanaAvailable } from "@/lib/musicapi/gaana";
 import { resolverAvailable } from "@/lib/musicapi/resolver";
 import { spotifyAvailable } from "@/lib/musicapi/spotify";
@@ -54,11 +56,22 @@ export async function GET(req: Request) {
       app: "MusicAPI",
       version: "3.6.0",
       db: true,
-      spotify: spotifyAvailable(),
-      gaana: gaanaAvailable(),
-      apple: resolverAvailable(),
-      soundcloud: resolverAvailable(),
-    }),
+    spotify: spotifyAvailable(),
+    gaana: gaanaAvailable(),
+    apple: resolverAvailable(),
+    soundcloud: resolverAvailable(),
+    config: {
+      fullAudioEnabled: process.env.SPOTIFY_FULL_AUDIO !== "0",
+      ytCookies: hasYtdlpCookies(),
+      ytProxy: Boolean((process.env.YTDLP_PROXY || "").trim()),
+      spotifyCreds: Boolean(
+        (process.env.SPOTIFY_CLIENT_ID || "").trim() &&
+          (process.env.SPOTIFY_CLIENT_SECRET || "").trim()
+      ),
+      soundcloudCustomCid: Boolean((process.env.SOUNDCLOUD_CLIENT_ID || "").trim()),
+      cfClearance: cfEnabled(),
+    },
+  }),
     origin
   );
 }

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { TtlCache } from "./cache";
-import { getYtdlpCookieArgs } from "./full-audio";
+import { getYtdlpBaseArgs } from "./full-audio";
 
 const execFileAsync = promisify(execFile);
 
@@ -122,24 +122,11 @@ function normYtdlpInfo(info: AnyRec | null | undefined): ResolvedVideo | null {
 }
 
 async function runYtdlp(target: string): Promise<AnyRec | null> {
-  const args = [
-    "-J",
-    "--no-warnings",
-    "--skip-download",
-    "--no-playlist",
-    "--socket-timeout",
-    "10",
-    "--extractor-args",
-    "youtube:player_client=android",
-    ...getYtdlpCookieArgs(),
-  ];
-  if (process.env.YTDLP_NO_CHECK_CERT) {
-    args.push("--no-check-certificates");
-  }
+  const { args, authenticated } = getYtdlpBaseArgs(10);
   args.push(target);
   try {
     const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {
-      timeout: 20000,
+      timeout: authenticated ? 25000 : 18000,
       maxBuffer: 15 * 1024 * 1024,
     });
     return JSON.parse(stdout) as AnyRec;

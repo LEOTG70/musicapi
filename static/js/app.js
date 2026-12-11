@@ -324,7 +324,7 @@ function pickUrl(track) {
 
 let hls = null;
 let pendingSeekHandler = null;
-function loadAudioUrl(url, seekTo = 0) {
+function loadAudioUrl(url, seekTo = 0, onFatal = null) {
   if (hls) { try { hls.destroy(); } catch { } hls = null; }
   if (pendingSeekHandler) {
     audio.removeEventListener('loadedmetadata', pendingSeekHandler);
@@ -333,15 +333,29 @@ function loadAudioUrl(url, seekTo = 0) {
   const targetSeek = Number.isFinite(seekTo) && seekTo > 0.5 ? seekTo : 0;
   const isHls = /\.m3u8(\?|$)|\/api\/(soundcloud\/stream\/|apple\/radio\/[^/]+\/stream)/i.test(url || '');
   if (isHls && window.Hls && window.Hls.isSupported()) {
+    // Reset any active progressive preview URL before attaching MSE
+    audio.pause();
+    audio.removeAttribute('src');
+    try { audio.load(); } catch { }
+    let fatalHandled = false;
     hls = new window.Hls({ maxBufferLength: 30, startPosition: targetSeek > 0 ? targetSeek : -1 });
-    hls.loadSource(url);
     hls.attachMedia(audio);
+    hls.on(window.Hls.Events.MEDIA_ATTACHED, () => {
+      if (hls) hls.loadSource(url);
+    });
     hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
       audio.play().catch(() => { });
     });
     hls.on(window.Hls.Events.ERROR, (_e, data) => {
-      if (data && data.fatal) console.warn('hls fatal', data.type, data.details);
+      if (data && data.fatal) {
+        console.warn('hls fatal', data.type, data.details);
+        if (!fatalHandled && typeof onFatal === 'function') {
+          fatalHandled = true;
+          onFatal();
+        }
+      }
     });
+    return true;
   } else if (isHls && audio.canPlayType('application/vnd.apple.mpegurl')) {
     audio.src = url;
     if (targetSeek > 0) {
@@ -355,10 +369,13 @@ function loadAudioUrl(url, seekTo = 0) {
       };
       audio.addEventListener('loadedmetadata', pendingSeekHandler, { once: true });
     }
+    return false;
   } else if (isHls) {
+    if (typeof onFatal === 'function') { onFatal(); return false; }
     toast('HLS not supported in this browser — try Safari', 'error');
     audio.removeAttribute('src');
     try { audio.load(); } catch { }
+    return false;
   } else {
     audio.src = url;
     if (targetSeek > 0) {
@@ -372,6 +389,7 @@ function loadAudioUrl(url, seekTo = 0) {
       };
       audio.addEventListener('loadedmetadata', pendingSeekHandler, { once: true });
     }
+    return false;
   }
 }
 
@@ -671,11 +689,13 @@ async function playTrack(track, contextList = null, index = -1) {
   ensureAudioGraph();
   if (actx && actx.state === 'suspended') actx.resume();
   if (url) {
-    loadAudioUrl(url);
-    audio.play().catch((e) => {
-      if (e && e.name === 'NotAllowedError') toast('Playback blocked — tap play again', 'warning');
-      else console.warn('play failed', e);
-    });
+    const usingHls = loadAudioUrl(url);
+    if (!usingHls) {
+      audio.play().catch((e) => {
+        if (e && e.name === 'NotAllowedError') toast('Playback blocked — tap play again', 'warning');
+        else console.warn('play failed', e);
+      });
+    }
   } else {
     if (hls) { try { hls.destroy(); } catch { } hls = null; }
     audio.pause();
@@ -797,6 +817,8 @@ async function fetchFullAudio(trackId, noPreview = false) {
         const hadAudio = Boolean(audio.currentSrc || audio.src);
         const pos = hadAudio ? (audio.currentTime || 0) : 0;
         const wasPaused = hadAudio ? audio.paused : false;
+        const prevUrl = state.playing.preview_url || '';
+        const prevSource = state.playing.audio_source || (isApple ? 'apple-preview' : 'spotify-preview');
         const t = normTrack(state.playing);
         t.play_url = d.play_url;
         if (Array.isArray(d.downloadUrls) && d.downloadUrls.length) t.downloadUrls = d.downloadUrls;
@@ -804,8 +826,19 @@ async function fetchFullAudio(trackId, noPreview = false) {
         state.playing = t;
         state.queue.current = t;
         const resolvedUrl = pickUrl(t) || d.play_url;
-        loadAudioUrl(resolvedUrl, pos > 0.5 && pos < 28 ? pos : 0);
-        if (!wasPaused || noPreview) audio.play().catch(() => { });
+        const fallbackToPreview = prevUrl ? () => {
+          if (state.playing && state.playing.id === id) {
+            state.playing.play_url = '';
+            state.playing.downloadUrls = [];
+            state.playing.audio_source = prevSource;
+            loadAudioUrl(prevUrl, 0);
+            audio.play().catch(() => { });
+            updatePlayerUI();
+            toast('Full stream failed — playing 30s preview', 'warning');
+          }
+        } : null;
+        const usingHls = loadAudioUrl(resolvedUrl, pos > 0.5 && pos < 28 ? pos : 0, fallbackToPreview);
+        if (!usingHls && (!wasPaused || noPreview)) audio.play().catch(() => { });
       } else {
         let t = trackById(id);
         if (!t) { try { t = normTrack(await api('/api/songs/' + encodeURIComponent(id))); } catch { t = null; } }

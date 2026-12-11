@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
+import { TtlCache } from "./cache";
 import { searchTracks as jsSearchTracks, type TrackItem } from "./music-api";
 import type { QualityLink } from "./jiosaavn";
 
@@ -24,6 +25,16 @@ export interface FullAudioSeed {
   durationSec?: number;
 }
 
+export interface CachedYoutubeAudio {
+  url: string;
+  mimeType: string;
+  title: string;
+  artist: string;
+}
+
+const ytAudioCache = new TtlCache<CachedYoutubeAudio>(1800, 100);
+const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
 const VARIANT_WORDS = [
   "karaoke",
   "instrumental",
@@ -31,6 +42,7 @@ const VARIANT_WORDS = [
   "reverb",
   "sped up",
   "speed up",
+  "sped",
   "nightcore",
   "8d",
   "lofi",
@@ -58,7 +70,16 @@ const VARIANT_WORDS = [
   "techno",
   "ambient version",
   "bootleg",
+  "re boot",
+  "reboot",
   "dj mix",
+  "tiktok",
+  "tik tok",
+  "ferdalized",
+  "hardpsy",
+  "night drive",
+  "bass boosted",
+  "chipmunk",
 ];
 
 function stripDiacritics(s: string): string {
@@ -68,6 +89,7 @@ function stripDiacritics(s: string): string {
 export function normMatchTitle(s: string): string {
   return stripDiacritics(String(s || "").toLowerCase())
     .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/[([][^)\]]*$/g, " ")
     .replace(
       /\s*[-–—]\s*(from\b|remaster(ed)?|radio edit|single version|album version|original motion picture|feat\.?|ft\.?|featuring).*$/i,
       " "
@@ -116,7 +138,6 @@ function countArtistOverlap(seedArtists: string[], candArtistsRaw: string): numb
       hits++;
       continue;
     }
-    // Check surnames / primary word for multi-word names (e.g. "A.R. Rahman" -> "rahman")
     const words = sa.split(" ").filter((w) => w.length >= 4);
     if (words.length > 0 && words.every((w) => candFull.includes(` ${w} `))) {
       hits++;
@@ -179,7 +200,7 @@ export async function matchJioSaavnFull(
   }
 
   let best: TrackItem | null = null;
-  let bestScore = 6; // require strong title + artist confidence
+  let bestScore = 6;
   const targetDur = seed.durationSec && seed.durationSec > 0 ? seed.durationSec : 0;
 
   for (const c of candidates) {
@@ -271,10 +292,18 @@ export async function matchSoundCloudFull(
     const uploader = String(t.user?.username || "");
     if (!rawTitle) continue;
     if (hasUnrequestedVariant(rawTitle, seed.title)) continue;
-    // Skip mashups joined with " x ", " / ", or " ★ "
-    if (/\s[x×★/]\s/i.test(rawTitle) && !/\s[x×★/]\s/i.test(seed.title)) continue;
-    // Skip live recordings unless requested
+    if (/\s[x×★/|]\s/i.test(rawTitle) && !/\s[x×★/|]\s/i.test(seed.title)) continue;
     if (/\blive\b/i.test(rawTitle) && !/\blive\b/i.test(seed.title)) continue;
+
+    // Avoid cross-artist mashups like "2 Pac ft. Phil Collins - In The Air Tonight"
+    // when the requested track is a solo single.
+    if (
+      seedArtists.length === 1 &&
+      /\b(ft\.?|feat\.?|featuring)\b/i.test(rawTitle) &&
+      !/\b(ft\.?|feat\.?|featuring)\b/i.test(seed.title)
+    ) {
+      continue;
+    }
 
     const candText = ` ${stripDiacritics(rawTitle.toLowerCase()).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim()} `;
     const hasTitle =
@@ -320,27 +349,146 @@ export async function matchSoundCloudFull(
   return null;
 }
 
+// =========================================================================
+// yt-dlp configuration helpers (cookies + JS runtime + optional proxy)
+// =========================================================================
+
 const COOKIE_TMP_PATH = "/tmp/musicapi-ytdlp-cookies.txt";
-let cookiesWrittenB64: string | null = null;
+let cookiesWrittenKey: string | null = null;
+
+export function hasYtdlpCookies(): boolean {
+  return Boolean(
+    (process.env.YTDLP_COOKIES_PATH || "").trim() ||
+      (process.env.YTDLP_COOKIES_B64 || "").trim() ||
+      (process.env.YTDLP_COOKIES || "").trim()
+  );
+}
 
 export function getYtdlpCookieArgs(): string[] {
   const directPath = (process.env.YTDLP_COOKIES_PATH || "").trim();
   if (directPath && fs.existsSync(directPath)) {
     return ["--cookies", directPath];
   }
+
   const b64 = (process.env.YTDLP_COOKIES_B64 || "").trim();
-  if (!b64) return [];
+  const raw = (process.env.YTDLP_COOKIES || "").trim();
+  const sourceKey = b64 ? `b64:${b64}` : raw ? `raw:${raw}` : "";
+  if (!sourceKey) return [];
+
   try {
-    if (cookiesWrittenB64 !== b64 || !fs.existsSync(COOKIE_TMP_PATH)) {
-      const decoded = Buffer.from(b64, "base64").toString("utf-8");
-      if (!decoded.trim()) return [];
-      fs.writeFileSync(COOKIE_TMP_PATH, decoded, { mode: 0o600 });
-      cookiesWrittenB64 = b64;
+    if (cookiesWrittenKey !== sourceKey || !fs.existsSync(COOKIE_TMP_PATH)) {
+      const content = b64
+        ? Buffer.from(b64, "base64").toString("utf-8")
+        : raw.replace(/\\n/g, "\n");
+      if (!content.trim()) return [];
+      fs.writeFileSync(COOKIE_TMP_PATH, content, { mode: 0o600 });
+      cookiesWrittenKey = sourceKey;
     }
     return ["--cookies", COOKIE_TMP_PATH];
   } catch {
     return [];
   }
+}
+
+export function getYtdlpBaseArgs(socketTimeoutSec = 8): {
+  args: string[];
+  authenticated: boolean;
+} {
+  const cookieArgs = getYtdlpCookieArgs();
+  const authenticated = cookieArgs.length > 0;
+  const proxy = (process.env.YTDLP_PROXY || "").trim();
+
+  // yt-dlp skips the `android` client when cookies are passed; use cookie-compatible
+  // web/mweb/tv clients with Node.js as the JS solver runtime.
+  const clients = authenticated ? "web,mweb,tv" : "android";
+  const args = [
+    "-J",
+    "--no-warnings",
+    "--skip-download",
+    "--no-playlist",
+    "--socket-timeout",
+    String(socketTimeoutSec),
+    "--js-runtimes",
+    "node",
+    "--extractor-args",
+    `youtube:player_client=${clients}`,
+    ...cookieArgs,
+  ];
+  if (proxy) {
+    args.push("--proxy", proxy);
+  }
+  if (process.env.YTDLP_NO_CHECK_CERT) {
+    args.push("--no-check-certificates");
+  }
+  return { args, authenticated };
+}
+
+function pickBestAudioFromInfo(info: AnyRec | null | undefined): CachedYoutubeAudio | null {
+  if (!info || typeof info !== "object") return null;
+  if (typeof info.url === "string" && info.url && (!info.vcodec || info.vcodec === "none")) {
+    const ext = String(info.ext || "m4a");
+    return {
+      url: info.url,
+      mimeType: ext === "webm" ? "audio/webm" : "audio/mp4",
+      title: String(info.title || ""),
+      artist: String(info.channel || info.uploader || ""),
+    };
+  }
+  const formats: AnyRec[] = Array.isArray(info.formats) ? info.formats : [];
+  let bestScore = -1;
+  let best: CachedYoutubeAudio | null = null;
+  for (const f of formats) {
+    if (!f?.url) continue;
+    if (!f.acodec || f.acodec === "none") continue;
+    if (f.vcodec && f.vcodec !== "none") continue;
+    const ext = String(f.ext || "");
+    if (ext !== "m4a" && ext !== "webm") continue;
+    const score = (ext === "m4a" ? 1000 : 0) + (Number(f.abr) || 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = {
+        url: String(f.url),
+        mimeType: ext === "webm" ? "audio/webm" : "audio/mp4",
+        title: String(info.title || ""),
+        artist: String(info.channel || info.uploader || ""),
+      };
+    }
+  }
+  return best;
+}
+
+export async function getYoutubeAudioStreamById(
+  videoId: string
+): Promise<CachedYoutubeAudio | null> {
+  const vid = String(videoId || "").trim();
+  if (!YT_ID_RE.test(vid)) return null;
+  const hit = ytAudioCache.get(vid);
+  if (hit) return hit;
+
+  const { args, authenticated } = getYtdlpBaseArgs(authenticatedTimeout(true));
+  args.push("-f", "bestaudio[ext=m4a]/bestaudio", `https://www.youtube.com/watch?v=${vid}`);
+  try {
+    const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {
+      timeout: authenticated ? 18000 : 8000,
+      maxBuffer: 12 * 1024 * 1024,
+    });
+    const info = JSON.parse(stdout) as AnyRec;
+    const audio = pickBestAudioFromInfo(info);
+    if (audio) {
+      ytAudioCache.set(vid, audio);
+      return audio;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function authenticatedTimeout(isById: boolean): number {
+  if (hasYtdlpCookies() || (process.env.YTDLP_PROXY || "").trim()) {
+    return isById ? 10 : 12;
+  }
+  return 6;
 }
 
 export async function matchYoutubeFullAudio(
@@ -350,36 +498,30 @@ export async function matchYoutubeFullAudio(
   if (!clean) return null;
   const firstArtist = splitArtistTokens(seed.artist)[0] || seed.artist.split(",")[0].trim();
   const q = `${clean} ${firstArtist} official audio`.trim();
-  const args = [
-    "-J",
-    "--no-warnings",
-    "-f",
-    "bestaudio[ext=m4a]/bestaudio",
-    "--no-playlist",
-    "--socket-timeout",
-    "6",
-    "--extractor-args",
-    "youtube:player_client=android",
-    ...getYtdlpCookieArgs(),
-  ];
-  if (process.env.YTDLP_NO_CHECK_CERT) args.push("--no-check-certificates");
-  args.push(`ytsearch1:${q}`);
+  const { args, authenticated } = getYtdlpBaseArgs(authenticatedTimeout(false));
+  const hasProxy = Boolean((process.env.YTDLP_PROXY || "").trim());
+  args.push("-f", "bestaudio[ext=m4a]/bestaudio", `ytsearch1:${q}`);
 
   try {
     const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {
-      timeout: 8500,
-      maxBuffer: 10 * 1024 * 1024,
+      timeout: authenticated || hasProxy ? 18000 : 6500,
+      maxBuffer: 12 * 1024 * 1024,
     });
     const info = JSON.parse(stdout) as AnyRec;
-    const e = Array.isArray(info?.entries) ? info.entries[0] : info;
-    if (!e?.url) return null;
-    const et = normMatchTitle(e.title || "");
+    const entry = Array.isArray(info?.entries) ? info.entries[0] : info;
+    const vid = String(entry?.id || "");
+    const audio = pickBestAudioFromInfo(entry);
+    if (!audio || !YT_ID_RE.test(vid)) return null;
+    const et = normMatchTitle(entry.title || "");
     if (clean && !` ${et} `.includes(` ${clean} `) && et !== clean) return null;
+
+    ytAudioCache.set(vid, audio);
+    // Serve through /api/audio/proxy so IP-bound googlevideo URLs play in any browser
     return {
-      play_url: String(e.url),
-      id: String(e.id || ""),
-      name: String(e.title || seed.title),
-      artist: String(e.uploader || seed.artist),
+      play_url: `/api/audio/proxy?id=${encodeURIComponent(vid)}`,
+      id: vid,
+      name: audio.title || seed.title,
+      artist: audio.artist || seed.artist,
       audio_source: "youtube",
       source: "youtube",
     };

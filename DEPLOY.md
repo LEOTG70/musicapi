@@ -59,6 +59,8 @@ It supports both:
 | `SOUNDCLOUD_CLIENT_ID` | Render (API) | No | *(auto-scraped)* | Override SoundCloud `client_id` if host IP is rate-limited |
 | `YTDLP_BIN` | Render (API) | No | `yt-dlp` | Binary path for custom Video player (`/api/video/*`) |
 | `SPOTDL_BIN` | Render (API) | No | `spotdl` | Optional binary path for Spotify full-audio matching |
+| `YTDLP_COOKIES_B64` | Render (API) | Recommended *(for Western tracks + Video)* | — | Base64-encoded Netscape YouTube `cookies.txt` so `yt-dlp` bypasses Render IP bot checks |
+| `YTDLP_PROXY` | Render (API) | No | — | Optional HTTP/SOCKS5 residential proxy URL for `yt-dlp` |
 | `YTDLP_NO_CHECK_CERT` | Render (API) | No | — | Set to `1` to bypass TLS checks in `yt-dlp` |
 | `CF_CLEARANCE_URL` | Render (API) | No | — | Optional self-hosted Cloudflare clearance proxy base URL |
 | `CF_CLEARANCE_AUTH_TOKEN` | Render (API) | No | — | Auth token for `CF_CLEARANCE_URL` |
