@@ -2,6 +2,11 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fetchWithTimeout, sleep, TtlCache, unescapeHtml } from "./cache";
 import {
+  matchJioSaavnFull,
+  matchYoutubeFullAudio,
+  type FullAudioResult,
+} from "./full-audio";
+import {
   cleanImageUrl,
   dedupeSongs,
   detectMood,
@@ -1022,72 +1027,22 @@ export async function spotifyGetRecommendations(
 }
 
 // =========================================================================
-// Full-audio resolver (spotdl -> JioSaavn match -> yt-dlp fallback)
+// Full-audio resolver (spotdl -> JioSaavn -> SoundCloud HLS -> yt-dlp)
 // =========================================================================
 
-function normTitle(s: string): string {
-  return s
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, " ")
-    .replace(/\s*-\s*(remaster(ed)?|radio edit|single version|album version|feat\..*).*$/i, " ")
-    .replace(/feat\.?|ft\.?|featuring/g, " ")
-    .replace(/[^a-z0-9 ]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function youtubeFullAudioMatch(
-  title: string,
-  artist: string
-): Promise<Record<string, string> | null> {
-  const clean = normTitle(title);
-  const firstArtist = artist.split(",")[0].trim();
-  const q = `${clean} ${firstArtist} official audio`.trim();
-  const args = [
-    "-J",
-    "--no-warnings",
-    "-f",
-    "bestaudio[ext=m4a]/bestaudio",
-    "--no-playlist",
-    "--socket-timeout",
-    "8",
-    "--extractor-args",
-    "youtube:player_client=android",
-  ];
-  if (process.env.YTDLP_NO_CHECK_CERT) args.push("--no-check-certificates");
-  args.push(`ytsearch1:${q}`);
-
-  try {
-    const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {
-      timeout: 15000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    const info = JSON.parse(stdout) as AnyRec;
-    const e = Array.isArray(info?.entries) ? info.entries[0] : info;
-    if (!e?.url) return null;
-    const et = normTitle(e.title || "");
-    if (clean && !` ${et} `.includes(` ${clean} `) && et !== clean) return null;
-    return {
-      play_url: String(e.url),
-      id: String(e.id || ""),
-      name: String(e.title || ""),
-      artist: String(e.uploader || ""),
-      audio_source: "youtube",
-      source: "youtube",
-    };
-  } catch {
-    return null;
-  }
-}
-
 export async function spotifyGetFullAudioUrl(
-  trackId: string
-): Promise<Record<string, string> | null> {
+  trackId: string,
+  soundCloudFallback?: (seed: {
+    title: string;
+    artist: string;
+    durationSec?: number;
+  }) => Promise<FullAudioResult | null>
+): Promise<FullAudioResult | null> {
   if (process.env.SPOTIFY_FULL_AUDIO === "0") return null;
   const sid = extractSpotifyId(trackId);
   if (!sid) return null;
   const key = `sp:full:${sid}`;
-  const hit = cache.get(key) as Record<string, string> | undefined;
+  const hit = cache.get(key) as FullAudioResult | undefined;
   if (hit !== undefined) return hit;
 
   // 1. Optional spotdl binary if deployed
@@ -1103,7 +1058,14 @@ export async function spotifyGetFullAudioUrl(
       .map((l) => l.trim())
       .find((l) => l.startsWith("http://") || l.startsWith("https://"));
     if (url) {
-      const result = { audio_source: "youtube", play_url: url, source: "youtube" };
+      const result: FullAudioResult = {
+        id: `sp:${sid}`,
+        name: "",
+        artist: "",
+        audio_source: "youtube",
+        play_url: url,
+        source: "youtube",
+      };
       cache.set(key, result);
       return result;
     }
@@ -1113,59 +1075,27 @@ export async function spotifyGetFullAudioUrl(
 
   const track = await spotifyGetTrackDetails(sid);
   if (!track) return null;
-  const title = normTitle(track.name);
-  const firstArtist = track.artist.split(",")[0].trim();
-  const artistL = firstArtist.toLowerCase();
-  if (!title) return null;
+  const durationSec = Number.parseInt(String(track.duration || 0), 10) || 0;
+  const seed = { title: track.name, artist: track.artist, durationSec };
 
-  // 2. High-confidence JioSaavn full-stream match
-  const candidates: TrackItem[] = [];
-  const seen = new Set<string>();
-  for (const q of [`${title} ${firstArtist}`.trim(), title]) {
-    const found = await jsSearchTracks(q, 0, 5).catch(() => []);
-    for (const c of found) {
-      if (c.id && !seen.has(c.id)) {
-        seen.add(c.id);
-        candidates.push(c);
-      }
+  // 2. High-confidence JioSaavn 320kbps AAC match
+  const js = await matchJioSaavnFull(seed);
+  if (js) {
+    cache.set(key, js);
+    return js;
+  }
+
+  // 3. Unencrypted full-length SoundCloud HLS fallback
+  if (soundCloudFallback) {
+    const sc = await soundCloudFallback(seed).catch(() => null);
+    if (sc) {
+      cache.set(key, sc, 1800);
+      return sc;
     }
   }
 
-  let best: TrackItem | null = null;
-  let bestScore = 2;
-  for (const c of candidates) {
-    const url = c.play_url || c.downloadUrls.at(-1)?.url;
-    if (!url) continue;
-    const ct = normTitle(c.name);
-    if (ct !== title && !ct.startsWith(title) && !title.startsWith(ct)) continue;
-    const ca = c.artist.toLowerCase().trim();
-    const raw = c.name.toLowerCase();
-    let score = ct === title ? 3 : 1;
-    if (artistL && (artistL.includes(ca) || ca.includes(artistL))) score += 3;
-    if (raw.includes("karaoke") || raw.includes("instrumental")) score -= 4;
-    if (score > bestScore) {
-      bestScore = score;
-      best = c;
-    }
-  }
-  if (best && bestScore >= 6) {
-    const url = best.play_url || best.downloadUrls.at(-1)?.url || "";
-    if (url) {
-      const result = {
-        play_url: url,
-        id: best.id,
-        name: best.name,
-        artist: best.artist,
-        audio_source: "jiosaavn",
-        source: "jiosaavn",
-      };
-      cache.set(key, result);
-      return result;
-    }
-  }
-
-  // 3. yt-dlp official-audio fallback (bundled in Dockerfile)
-  const yt = await youtubeFullAudioMatch(track.name, track.artist);
+  // 4. yt-dlp official-audio fallback
+  const yt = await matchYoutubeFullAudio(seed);
   if (yt) {
     cache.set(key, yt);
     return yt;

@@ -25,6 +25,7 @@ import {
   suggestItems,
   type SearchAllResult,
 } from "@/lib/musicapi/music-api";
+import { matchSoundCloudFull } from "@/lib/musicapi/full-audio";
 import {
   appleBrowse,
   appleCharts,
@@ -46,6 +47,8 @@ import {
   scGetPlaylistTracks,
   scGetStreamUrl,
   scGetTrack,
+  scResolveTranscodingUrl,
+  scSearchRawTracks,
   scSearchTracks,
   UnsupportedKindError,
   UpstreamError,
@@ -520,7 +523,9 @@ async function dispatch(
           response: json({ error: "Full audio disabled", preview_only: true }, 501),
         };
       }
-      const res = await spotifyGetFullAudioUrl(rest);
+      const res = await spotifyGetFullAudioUrl(rest, (seed) =>
+        matchSoundCloudFull(seed, scSearchRawTracks, scResolveTranscodingUrl)
+      );
       if (res) {
         return { endpoint: "/api/spotify/full-audio/<track_id>", response: json(res) };
       }

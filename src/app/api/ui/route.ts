@@ -31,7 +31,9 @@ function buildApiBridgeScript(apiBase: string): string {
 }
 
 export async function GET() {
-  let html = readIndexHtml();
+  let html = readIndexHtml()
+    .replace('src="/static/js/app.js"', 'src="/static/js/app.js?v=3.6.1"')
+    .replace('src="/static/js/comments.js"', 'src="/static/js/comments.js?v=3.6.1"');
   const apiBase = getApiBase();
   if (apiBase) {
     const bridge = buildApiBridgeScript(apiBase);

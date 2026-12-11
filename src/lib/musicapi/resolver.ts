@@ -1,16 +1,19 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { fetchWithTimeout, sleep, TtlCache } from "./cache";
 import { cfGet } from "./cf-clearance";
-import { detectMood, searchTracks as jsSearchTracks, type TrackItem } from "./music-api";
+import {
+  isPlainPlayableTranscoding,
+  matchJioSaavnFull,
+  matchSoundCloudFull,
+  matchYoutubeFullAudio,
+  type FullAudioResult,
+} from "./full-audio";
+import { detectMood, type TrackItem } from "./music-api";
 import {
   spotifyGetAlbumTracks,
   spotifyGetArtistDetails,
   spotifyGetPlaylistTracks,
   spotifyGetTrackDetails,
 } from "./spotify";
-
-const execFileAsync = promisify(execFile);
 
 type AnyRec = Record<string, any>;
 
@@ -232,118 +235,31 @@ export async function appleGetTrack(trackId: string): Promise<TrackItem | null> 
   return out;
 }
 
-function normTitle(s: string): string {
-  return String(s || "")
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]/g, " ")
-    .replace(/feat\.?|ft\.?|featuring/g, " ")
-    .replace(/[^a-z0-9 ]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function youtubeFullAudio(
-  title: string,
-  artist: string
-): Promise<Record<string, string> | null> {
-  const clean = normTitle(title);
-  const q = `${clean} ${artist} official audio`.trim();
-  const args = [
-    "-J",
-    "--no-warnings",
-    "-f",
-    "bestaudio[ext=m4a]/bestaudio",
-    "--no-playlist",
-    "--socket-timeout",
-    "8",
-    `ytsearch1:${q}`,
-  ];
-  try {
-    const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {
-      timeout: 15000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    const info = JSON.parse(stdout) as AnyRec;
-    const e = Array.isArray(info?.entries) ? info.entries[0] : info;
-    if (!e?.url) return null;
-    const et = normTitle(e.title || "");
-    if (clean && !` ${et} `.includes(` ${clean} `) && et !== clean) return null;
-    return {
-      play_url: String(e.url),
-      id: String(e.id || ""),
-      name: String(e.title || ""),
-      artist: String(e.uploader || ""),
-      source: "youtube",
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function appleFullAudio(
-  trackId: string
-): Promise<Record<string, string> | null> {
+export async function appleFullAudio(trackId: string): Promise<FullAudioResult | null> {
   const tid = String(trackId || "").replace(/^am:/, "").trim();
   if (!/^\d+$/.test(tid)) return null;
   const key = `am:fullaudio:${tid}`;
-  const hit = cache.get(key) as Record<string, string> | undefined;
+  const hit = cache.get(key) as FullAudioResult | undefined;
   if (hit !== undefined) return hit;
 
   const track = await appleGetTrack(tid);
   if (!track) return null;
-  const title = normTitle(track.name);
-  const artist = String(track.artist || "");
-  if (!title) return null;
-  const artistL = artist.trim().toLowerCase();
+  const durationSec = Number.parseInt(String(track.duration || 0), 10) || 0;
+  const seed = { title: track.name, artist: track.artist, durationSec };
 
-  const cands: TrackItem[] = [];
-  const seen = new Set<string>();
-  const queries = [`${title} ${artist}`.trim(), title];
-  for (const q of queries) {
-    try {
-      for (const c of await jsSearchTracks(q, 0, 5)) {
-        if (c.id && !seen.has(c.id)) {
-          seen.add(c.id);
-          cands.push(c);
-        }
-      }
-    } catch {
-      continue;
-    }
+  const js = await matchJioSaavnFull(seed);
+  if (js) {
+    cache.set(key, js);
+    return js;
   }
 
-  let best: TrackItem | null = null;
-  let bestScore = 2;
-  for (const c of cands) {
-    const url = c.play_url || c.downloadUrls.at(-1)?.url;
-    if (!url) continue;
-    const ct = normTitle(c.name);
-    if (ct !== title && !ct.startsWith(title) && !title.startsWith(ct)) continue;
-    const ca = c.artist.trim().toLowerCase();
-    const raw = c.name.toLowerCase();
-    let s = ct === title ? 3 : 1;
-    if (artistL && (artistL.includes(ca) || ca.includes(artistL))) s += 3;
-    if (raw.includes("karaoke") || raw.includes("instrumental")) s -= 4;
-    if (s > bestScore) {
-      bestScore = s;
-      best = c;
-    }
+  const sc = await matchSoundCloudFull(seed, scSearchRawTracks, scResolveTranscodingUrl);
+  if (sc) {
+    cache.set(key, sc, 1800);
+    return sc;
   }
-  if (best && bestScore >= 6) {
-    const url = best.play_url || best.downloadUrls.at(-1)?.url || "";
-    if (url) {
-      const out = {
-        play_url: url,
-        id: best.id,
-        name: best.name,
-        artist: best.artist,
-        source: "jiosaavn",
-      };
-      cache.set(key, out);
-      return out;
-    }
-  }
-  const yt = await youtubeFullAudio(track.name, artist);
+
+  const yt = await matchYoutubeFullAudio(seed);
   if (yt) {
     cache.set(key, yt);
     return yt;
@@ -1113,27 +1029,40 @@ export async function scGetArtist(artistId: string): Promise<AnyRec | null> {
   return out;
 }
 
-export async function scGetStreamUrl(trackId: string): Promise<string | null> {
-  const tid = String(trackId || "").replace(/^sc:/, "").trim();
-  if (!/^\d+$/.test(tid)) return null;
-  let d: AnyRec;
-  try {
-    d = await scGet(`/tracks/${tid}`);
-  } catch {
-    return null;
-  }
-  const transcodings: AnyRec[] = Array.isArray(d?.media?.transcodings)
-    ? d.media.transcodings
+export async function scSearchRawTracks(query: string, limit = 15): Promise<AnyRec[]> {
+  const d = await scGet("/search/tracks", { q: query, limit });
+  return Array.isArray(d.collection) ? d.collection : [];
+}
+
+export async function scResolveTranscodingUrl(
+  track: AnyRec
+): Promise<{ url: string; protocol: string } | null> {
+  const transcodings: AnyRec[] = Array.isArray(track?.media?.transcodings)
+    ? track.media.transcodings
     : [];
-  const hls = transcodings.filter((t) =>
-    String(t?.format?.mime_type || "").includes("mpegurl")
+  if (transcodings.length === 0) return null;
+
+  // Prefer unencrypted full-length HLS, then unencrypted progressive MP3,
+  // avoiding DRM cbc/ctr-encrypted-hls and 30s snipped Go+ previews.
+  const plainHls = transcodings.filter(
+    (t) => !t?.snipped && String(t?.format?.protocol || "").toLowerCase() === "hls"
   );
-  const ordered = [...hls, ...transcodings.filter((t) => !hls.includes(t))].slice(0, 2);
-  const secret = String(d.secret_token || "");
+  const plainProg = transcodings.filter(
+    (t) => !t?.snipped && String(t?.format?.protocol || "").toLowerCase() === "progressive"
+  );
+  const otherPlain = transcodings.filter(isPlainPlayableTranscoding);
+  const rest = transcodings.filter(
+    (t) => !plainHls.includes(t) && !plainProg.includes(t) && !otherPlain.includes(t)
+  );
+  const ordered = [...plainHls, ...plainProg, ...otherPlain, ...rest]
+    .filter((t, i, arr) => arr.indexOf(t) === i)
+    .slice(0, 4);
+  const secret = String(track.secret_token || "");
 
   for (const t of ordered) {
     const endpoint = String(t?.url || "");
     if (!endpoint) continue;
+    const protocol = String(t?.format?.protocol || "").toLowerCase();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const cid = await getScClientId();
@@ -1147,13 +1076,26 @@ export async function scGetStreamUrl(trackId: string): Promise<string | null> {
         }
         if (!r.ok) continue;
         const json = (await r.json()) as AnyRec;
-        if (json?.url) return String(json.url);
+        if (json?.url) return { url: String(json.url), protocol };
       } catch {
-        if (attempt === 0) await sleep(500);
+        if (attempt === 0) await sleep(400);
       }
     }
   }
   return null;
+}
+
+export async function scGetStreamUrl(trackId: string): Promise<string | null> {
+  const tid = String(trackId || "").replace(/^sc:/, "").trim();
+  if (!/^\d+$/.test(tid)) return null;
+  let d: AnyRec;
+  try {
+    d = await scGet(`/tracks/${tid}`);
+  } catch {
+    return null;
+  }
+  const resolved = await scResolveTranscodingUrl(d);
+  return resolved ? resolved.url : null;
 }
 
 // =========================================================================

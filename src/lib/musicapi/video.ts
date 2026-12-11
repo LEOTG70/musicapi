@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { TtlCache } from "./cache";
+import { getYtdlpCookieArgs } from "./full-audio";
 
 const execFileAsync = promisify(execFile);
 
@@ -130,6 +131,7 @@ async function runYtdlp(target: string): Promise<AnyRec | null> {
     "10",
     "--extractor-args",
     "youtube:player_client=android",
+    ...getYtdlpCookieArgs(),
   ];
   if (process.env.YTDLP_NO_CHECK_CERT) {
     args.push("--no-check-certificates");

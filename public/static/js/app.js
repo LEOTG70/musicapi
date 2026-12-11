@@ -323,24 +323,55 @@ function pickUrl(track) {
 }
 
 let hls = null;
-function loadAudioUrl(url) {
+let pendingSeekHandler = null;
+function loadAudioUrl(url, seekTo = 0) {
   if (hls) { try { hls.destroy(); } catch { } hls = null; }
-  const isHls = /\.m3u8(\?|$)/i.test(url || '');
+  if (pendingSeekHandler) {
+    audio.removeEventListener('loadedmetadata', pendingSeekHandler);
+    pendingSeekHandler = null;
+  }
+  const targetSeek = Number.isFinite(seekTo) && seekTo > 0.5 ? seekTo : 0;
+  const isHls = /\.m3u8(\?|$)|\/api\/(soundcloud\/stream\/|apple\/radio\/[^/]+\/stream)/i.test(url || '');
   if (isHls && window.Hls && window.Hls.isSupported()) {
-    hls = new window.Hls({ maxBufferLength: 30 });
+    hls = new window.Hls({ maxBufferLength: 30, startPosition: targetSeek > 0 ? targetSeek : -1 });
     hls.loadSource(url);
     hls.attachMedia(audio);
+    hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+      audio.play().catch(() => { });
+    });
     hls.on(window.Hls.Events.ERROR, (_e, data) => {
       if (data && data.fatal) console.warn('hls fatal', data.type, data.details);
     });
   } else if (isHls && audio.canPlayType('application/vnd.apple.mpegurl')) {
-    audio.src = url; 
+    audio.src = url;
+    if (targetSeek > 0) {
+      pendingSeekHandler = () => {
+        pendingSeekHandler = null;
+        try {
+          if (Number.isFinite(audio.duration) && audio.duration > targetSeek + 2) {
+            audio.currentTime = targetSeek;
+          }
+        } catch { }
+      };
+      audio.addEventListener('loadedmetadata', pendingSeekHandler, { once: true });
+    }
   } else if (isHls) {
     toast('HLS not supported in this browser — try Safari', 'error');
     audio.removeAttribute('src');
     try { audio.load(); } catch { }
   } else {
     audio.src = url;
+    if (targetSeek > 0) {
+      pendingSeekHandler = () => {
+        pendingSeekHandler = null;
+        try {
+          if (Number.isFinite(audio.duration) && audio.duration > targetSeek + 2) {
+            audio.currentTime = targetSeek;
+          }
+        } catch { }
+      };
+      audio.addEventListener('loadedmetadata', pendingSeekHandler, { once: true });
+    }
   }
 }
 
@@ -617,6 +648,7 @@ function setAvMode(mode) {
 }
 
 async function playTrack(track, contextList = null, index = -1) {
+  fullAudioSeq++;
   track = normTrack(track);
   if (!track.play_url && !track.local) {
     try {
@@ -625,7 +657,8 @@ async function playTrack(track, contextList = null, index = -1) {
     } catch { }
   }
   const url = pickUrl(track);
-  if (!url) { toast('No stream available for this track', 'error'); return; }
+  const canResolveFull = String(track.id || '').startsWith('sp:') || String(track.id || '').startsWith('am:');
+  if (!url && !canResolveFull) { toast('No stream available for this track', 'error'); return; }
   if (contextList && contextList.length) {
     state.queue.context = contextList.map(normTrack);
     state.queue.index = index >= 0 ? index : state.queue.context.findIndex((t) => t.id === track.id);
@@ -637,17 +670,28 @@ async function playTrack(track, contextList = null, index = -1) {
   state.similar = null;
   ensureAudioGraph();
   if (actx && actx.state === 'suspended') actx.resume();
-  loadAudioUrl(url); 
-  audio.play().catch((e) => {
-    
-    
-    if (e && e.name === 'NotAllowedError') toast('Playback blocked — tap play again', 'warning');
-    else console.warn('play failed', e);
-  });
+  if (url) {
+    loadAudioUrl(url);
+    audio.play().catch((e) => {
+      if (e && e.name === 'NotAllowedError') toast('Playback blocked — tap play again', 'warning');
+      else console.warn('play failed', e);
+    });
+  } else {
+    if (hls) { try { hls.destroy(); } catch { } hls = null; }
+    audio.pause();
+    audio.removeAttribute('src');
+    try { audio.load(); } catch { }
+  }
   recordHistory(track);
   loadLyrics(track);
   updatePlayerUI();
-  if (track.audio_source === 'apple-preview') fetchFullAudio(track.id);
+  if (
+    track.audio_source === 'apple-preview' ||
+    track.audio_source === 'spotify-preview' ||
+    (!url && canResolveFull)
+  ) {
+    fetchFullAudio(track.id, !url);
+  }
   if (state.avMode === 'video') loadVideoForTrack(track);
   if (state.npOpen) renderNowPlaying();
   if (state.sidecar) renderSidecar();
@@ -730,40 +774,59 @@ async function loadSimilar(track) {
 }
 
 
-let fullAudioLoading = false;
-async function fetchFullAudio(trackId) {
+let fullAudioSeq = 0;
+async function fetchFullAudio(trackId, noPreview = false) {
   const id = trackId || state.playing?.id;
-  if (!id || (!String(id).startsWith('sp:') && !String(id).startsWith('am:')) || fullAudioLoading) return;
+  if (!id || (!String(id).startsWith('sp:') && !String(id).startsWith('am:'))) return;
+  const seq = ++fullAudioSeq;
   const isApple = String(id).startsWith('am:');
-  fullAudioLoading = true;
-  toast(isApple ? 'Resolving full audio…' : 'Resolving full audio via YouTube…', 'info');
+  toast('Resolving full audio…', 'info');
   try {
     const d = await api((isApple ? '/api/apple/full-audio/' : '/api/spotify/full-audio/') + encodeURIComponent(id));
+    if (seq !== fullAudioSeq) return;
     if (d && d.play_url) {
-      const src = isApple ? (d.source === 'youtube' ? 'youtube' : 'jiosaavn') : 'youtube';
+      const src = d.audio_source || (
+        d.source === 'jiosaavn' ? 'jiosaavn'
+          : d.source === 'soundcloud' ? 'soundcloud-hls'
+            : 'youtube'
+      );
+      const label = src === 'jiosaavn' ? 'JioSaavn 320kbps'
+        : src.startsWith('soundcloud') ? 'SoundCloud'
+          : 'YouTube';
       if (state.playing && state.playing.id === id) {
-        
-        const pos = audio.currentTime || 0;
+        const hadAudio = Boolean(audio.currentSrc || audio.src);
+        const pos = hadAudio ? (audio.currentTime || 0) : 0;
+        const wasPaused = hadAudio ? audio.paused : false;
         const t = normTrack(state.playing);
         t.play_url = d.play_url;
+        if (Array.isArray(d.downloadUrls) && d.downloadUrls.length) t.downloadUrls = d.downloadUrls;
         t.audio_source = src;
         state.playing = t;
-        loadAudioUrl(d.play_url);
-        audio.currentTime = Math.min(pos, 5);
-        audio.play().catch(() => { });
+        state.queue.current = t;
+        const resolvedUrl = pickUrl(t) || d.play_url;
+        loadAudioUrl(resolvedUrl, pos > 0.5 && pos < 28 ? pos : 0);
+        if (!wasPaused || noPreview) audio.play().catch(() => { });
       } else {
-        
         let t = trackById(id);
         if (!t) { try { t = normTrack(await api('/api/songs/' + encodeURIComponent(id))); } catch { t = null; } }
-        if (t) { t = normTrack(t); t.play_url = d.play_url; t.audio_source = src; playTrack(t); }
+        if (t) {
+          t = normTrack(t);
+          t.play_url = d.play_url;
+          if (Array.isArray(d.downloadUrls) && d.downloadUrls.length) t.downloadUrls = d.downloadUrls;
+          t.audio_source = src;
+          playTrack(t);
+        }
       }
-      toast(isApple ? (src === 'youtube' ? 'Full audio (YouTube)' : 'Full audio (JioSaavn)') : 'Full audio (YouTube)', 'success');
-    } else {
-      toast('Full audio unavailable — playing 30s preview', 'warning');
+      toast('Full audio (' + label + ')', 'success');
+    } else if (seq === fullAudioSeq) {
+      toast(noPreview ? 'No full stream available for this track' : 'Full audio unavailable — playing 30s preview', 'warning');
     }
-  } catch { toast('Full audio unavailable — playing 30s preview', 'warning'); }
-  fullAudioLoading = false;
-  updatePlayerUI();
+  } catch {
+    if (seq === fullAudioSeq) {
+      toast(noPreview ? 'No full stream available for this track' : 'Full audio unavailable — playing 30s preview', 'warning');
+    }
+  }
+  if (seq === fullAudioSeq) updatePlayerUI();
 }
 
 
@@ -849,8 +912,10 @@ function updatePlayerUI() {
     
     
     sub.textContent = t.artist + (t.album ? ' • ' + t.album : '')
-      + (t.audio_source === 'spotify-preview' ? ' • Preview 30s'
-        : t.audio_source === 'youtube' ? ' • YouTube audio'
+      + (t.audio_source === 'spotify-preview' || t.audio_source === 'apple-preview' ? ' • Preview 30s'
+        : t.audio_source === 'youtube' ? ' • Full (YouTube)'
+        : t.audio_source === 'soundcloud-hls' || t.audio_source === 'soundcloud' ? ' • SoundCloud'
+        : t.audio_source === 'jiosaavn' && (String(t.id).startsWith('sp:') || String(t.id).startsWith('am:')) ? ' • Full (JioSaavn)'
         : t.audio_source === 'gaana-hls' ? ' • Gaana HLS'
         : t.audio_source === 'gaana' ? ' • Gaana' : '');
     const heart = $('#mpHeart');
