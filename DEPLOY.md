@@ -52,7 +52,7 @@ It supports both:
 | `CORS_ORIGIN` | Render (API) | No | `*` | Allowed Vercel origin(s), comma-separated (e.g. `https://your-app.vercel.app`) |
 | `NODE_ENV` | Render (API) | No | `production` | Node runtime environment |
 | `NEXT_PUBLIC_API_URL` | Vercel (Frontend) | **Yes** *(split deploy)* | *(unset)* | Render backend base URL, no trailing slash. Leave unset on Render or single-host deploys |
-| `SPOTIFY_CLIENT_ID` | Render (API) | No | — | Enables full Spotify catalog search via Spotify Web API |
+| `SPOTIFY_CLIENT_ID` | Render (API) | No | — | Optional Web API fallback (Spotify search already works keyless) |
 | `SPOTIFY_CLIENT_SECRET` | Render (API) | No | — | Paired with `SPOTIFY_CLIENT_ID` |
 | `SPOTIFY_FULL_AUDIO` | Render (API) | No | `1` | Set to `0` to disable `/api/spotify/full-audio/<id>` |
 | `LIRIQO_CLIENT_ID` | Render (API) | No | `musicapi-render-1` | Client ID sent to LiriQo synced lyrics API |
