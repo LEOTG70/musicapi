@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { ytdlpCookieArgs } from "@/lib/musicapi/ytdlp-cookies";
 import { promisify } from "node:util";
 import { fetchWithTimeout, sleep, TtlCache } from "./cache";
 import { cfGet } from "./cf-clearance";
@@ -256,6 +257,9 @@ async function youtubeFullAudio(
     "--no-playlist",
     "--socket-timeout",
     "8",
+    ...ytdlpCookieArgs(),
+    "--extractor-args",
+    "youtube:player_client=android,web_safari",
     `ytsearch1:${q}`,
   ];
   try {

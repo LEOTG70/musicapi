@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { ytdlpCookieArgs } from "@/lib/musicapi/ytdlp-cookies";
 import { promisify } from "node:util";
 import { TtlCache } from "./cache";
 
@@ -134,6 +135,7 @@ async function runYtdlp(target: string): Promise<AnyRec | null> {
   if (process.env.YTDLP_NO_CHECK_CERT) {
     args.push("--no-check-certificates");
   }
+  args.push(...ytdlpCookieArgs());
   args.push(target);
   try {
     const { stdout } = await execFileAsync(process.env.YTDLP_BIN || "yt-dlp", args, {

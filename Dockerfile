@@ -25,11 +25,18 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# ffmpeg is required for audio extraction; spotdl powers /api/spotify/full-audio.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 ca-certificates curl \
+  && apt-get install -y --no-install-recommends python3 python3-pip ffmpeg ca-certificates curl \
   && curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
   && chmod a+rx /usr/local/bin/yt-dlp \
+  && pip install --no-cache-dir --break-system-packages spotdl \
   && rm -rf /var/lib/apt/lists/*
+
+# Keep the bundled binaries on PATH and point the app at them explicitly.
+ENV YTDLP_BIN=/usr/local/bin/yt-dlp \
+    SPOTDL_BIN=/usr/local/bin/spotdl \
+    SPOTIFY_FULL_AUDIO=1
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
